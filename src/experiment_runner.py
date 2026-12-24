@@ -33,6 +33,21 @@ GAN_CONFIGS = [
 ]
 
 
+class AnyClass(torch.nn.Module):
+    """Give a conditional generator random classes, as the real pictures have them.
+
+    Without labels it draws class 0 only.
+    """
+
+    def __init__(self, generator, num_classes):
+        super().__init__()
+        self.generator = generator
+        self.num_classes = num_classes
+
+    def forward(self, z):
+        return self.generator(z, torch.randint(0, self.num_classes, (len(z),), device=z.device))
+
+
 def run_single_experiment(config, dataloader, channels, img_size, num_classes,
                           device, classifier, latent_dim=100, epochs=15,
                           batch_size=64, lr=2e-4, output_root="outputs",
@@ -130,27 +145,15 @@ def run_single_experiment(config, dataloader, channels, img_size, num_classes,
     # Save loss curves
     plot_training_curves(losses, out_dir, name)
 
-    # Compute metrics using unconditional generation
-    if config["conditional"]:
-        class _UncondG(torch.nn.Module):
-            def __init__(self, gen):
-                super().__init__()
-                self.gen = gen
-            def forward(self, z):
-                return self.gen(z)
-        eval_G = _UncondG(G)
-    else:
-        eval_G = G
+    eval_G = AnyClass(G, num_classes) if config["conditional"] else G
 
     print("  Computing FID...")
-    fid = compute_fid(eval_G, effective_latent, device, classifier, dataloader,
-                      n_samples=256, batch_size=64)
-    print(f"  FID: {fid:.2f}")
+    fid, fid_floor = compute_fid(eval_G, effective_latent, device, classifier, dataloader)
+    print(f"  FID: {fid:.3f} (real against real: {fid_floor:.3f})")
 
     print("  Computing IS...")
     is_mean, is_std = compute_inception_score(
-        eval_G, effective_latent, device, classifier,
-        n_samples=256, batch_size=64, n_splits=5
+        eval_G, effective_latent, device, classifier
     )
     print(f"  IS: {is_mean:.2f} ± {is_std:.2f}")
 
@@ -161,6 +164,7 @@ def run_single_experiment(config, dataloader, channels, img_size, num_classes,
     result = {
         "name": name,
         "fid": fid,
+        "fid_floor": fid_floor,
         "is_mean": is_mean,
         "is_std": is_std,
         "train_time": train_time,
@@ -181,6 +185,7 @@ def run_all_experiments(epochs=15, batch_size=64, latent_dim=100,
     """Run all GAN experiments sequentially."""
     if device is None:
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    torch.manual_seed(0)
     print(f"Device: {device}")
 
     print("Loading Fashion-MNIST...")
@@ -228,6 +233,6 @@ def run_all_experiments(epochs=15, batch_size=64, latent_dim=100,
     print(f"\n{'Model':<20} {'FID':>8} {'IS':>10} {'Time(s)':>10}")
     print("-" * 50)
     for r in sorted(all_results, key=lambda x: x["fid"]):
-        print(f"{r['name']:<20} {r['fid']:>8.1f} {r['is_mean']:>6.2f}±{r['is_std']:.2f} {r['train_time']:>8.1f}s")
+        print(f"{r['name']:<20} {r['fid']:>8.3f} {r['is_mean']:>6.2f}±{r['is_std']:.2f} {r['train_time']:>8.1f}s")
 
     return all_results

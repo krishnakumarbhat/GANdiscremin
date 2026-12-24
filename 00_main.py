@@ -86,14 +86,14 @@ def generate_report(results, output_dir="outputs", report_path="docs/experiment_
     lines.append("| Rank | Model | FID ↓ | IS ↑ | Time (s) | Final D Loss | Final G Loss |")
     lines.append("|------|-------|-------|------|----------|--------------|--------------|")
     for i, r in enumerate(ranked, 1):
-        fid_str = f"{r['fid']:.1f}" if r['fid'] != float('inf') else "FAILED"
+        fid_str = f"{r['fid']:.3f}" if r['fid'] != float('inf') else "FAILED"
         lines.append(f"| {i} | **{r['name']}** | {fid_str} | {r['is_mean']:.2f}±{r['is_std']:.2f} | "
                      f"{r['train_time']:.0f} | {r['final_d_loss']:.4f} | {r['final_g_loss']:.4f} |")
     lines.append("")
 
     # Best/worst
     if ranked and ranked[0]["fid"] != float("inf"):
-        lines.append(f"**Best FID**: {ranked[0]['name']} ({ranked[0]['fid']:.1f})\n")
+        lines.append(f"**Best FID**: {ranked[0]['name']} ({ranked[0]['fid']:.3f})\n")
     is_ranked = sorted(results, key=lambda x: x["is_mean"], reverse=True)
     if is_ranked and is_ranked[0]["is_mean"] > 0:
         lines.append(f"**Best IS**: {is_ranked[0]['name']} ({is_ranked[0]['is_mean']:.2f})\n")
@@ -224,7 +224,7 @@ def generate_report(results, output_dir="outputs", report_path="docs/experiment_
             lines.append(f"**Weaknesses**: {a['cons']}\n")
             lines.append(f"**Key Insight**: {a['insight']}\n")
 
-        fid_str = f"{r['fid']:.1f}" if r['fid'] != float('inf') else "FAILED"
+        fid_str = f"{r['fid']:.3f}" if r['fid'] != float('inf') else "FAILED"
         lines.append(f"**Results**: FID={fid_str}, IS={r['is_mean']:.2f}±{r['is_std']:.2f}, "
                      f"Time={r['train_time']:.0f}s\n")
         safe_name = name.replace(" ", "_").replace("-", "_")

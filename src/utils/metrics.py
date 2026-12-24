@@ -3,7 +3,6 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from scipy import linalg
 
 
 class SimpleClassifier(nn.Module):
@@ -33,7 +32,7 @@ class SimpleClassifier(nn.Module):
 
 
 def compute_inception_score(generator, latent_dim, device, classifier,
-                            n_samples=1000, batch_size=64, n_splits=10):
+                            n_samples=5000, batch_size=500, n_splits=10):
     """Compute IS using a pretrained simple classifier."""
     generator.eval()
     all_preds = []
@@ -57,46 +56,55 @@ def compute_inception_score(generator, latent_dim, device, classifier,
     return float(np.mean(scores)), float(np.std(scores))
 
 
+def pooled_features(classifier, images):
+    """128 averaged features for each picture."""
+    return classifier.net(images).mean((2, 3)).double().cpu().numpy()
+
+
+def frechet_distance(a, b):
+    """Frechet distance between two feature tables (rows are pictures)."""
+    for table in (a, b):
+        if len(table) <= table.shape[1]:
+            raise ValueError(f"{len(table)} pictures are too few for {table.shape[1]} features: "
+                             "the covariance is singular and the distance is mostly error")
+    diff = a.mean(0) - b.mean(0)
+    sigma_a, sigma_b = np.cov(a, rowvar=False), np.cov(b, rowvar=False)
+    # trace(sqrtm(A B)) is the sum of the roots of the eigenvalues of A B
+    roots = np.sqrt(np.clip(np.linalg.eigvals(sigma_a @ sigma_b).real, 0, None)).sum()
+    return float(diff @ diff + np.trace(sigma_a) + np.trace(sigma_b) - 2 * roots)
+
+
+@torch.no_grad()
+def real_features(classifier, dataloader, device, n_samples):
+    """Features of the first `n_samples` pictures the loader gives."""
+    tables, count = [], 0
+    for images, _ in dataloader:
+        tables.append(pooled_features(classifier, images.to(device)))
+        count += len(images)
+        if count >= n_samples:
+            break
+    return np.concatenate(tables)[:n_samples]
+
+
+@torch.no_grad()
 def compute_fid(generator, latent_dim, device, classifier, dataloader,
-                n_samples=1000, batch_size=64):
-    """Compute FID between real and generated feature distributions."""
+                n_samples=10000, batch_size=500):
+    """Distance of generated pictures to real ones, and its floor.
+
+    The floor is the distance between two halves of the real pictures. A model
+    cannot be better than that, and differences of its size mean nothing.
+    The features come from a small classifier for this dataset, so the numbers
+    cannot be compared with FID values from papers.
+    """
     generator.eval()
     classifier.eval()
-
-    # Real features
-    real_feats = []
-    count = 0
-    with torch.no_grad():
-        for imgs, _ in dataloader:
-            imgs = imgs.to(device)
-            feats = classifier.features(imgs)
-            real_feats.append(feats.cpu().numpy())
-            count += imgs.size(0)
-            if count >= n_samples:
-                break
-    real_feats = np.concatenate(real_feats, axis=0)[:n_samples]
-
-    # Fake features
-    fake_feats = []
-    with torch.no_grad():
-        for i in range(0, n_samples, batch_size):
-            bs = min(batch_size, n_samples - i)
-            z = torch.randn(bs, latent_dim, device=device)
-            fake = generator(z)
-            feats = classifier.features(fake)
-            fake_feats.append(feats.cpu().numpy())
-    fake_feats = np.concatenate(fake_feats, axis=0)
-
-    # Stats
-    mu_r, sigma_r = np.mean(real_feats, axis=0), np.cov(real_feats, rowvar=False)
-    mu_f, sigma_f = np.mean(fake_feats, axis=0), np.cov(fake_feats, rowvar=False)
-
-    diff = mu_r - mu_f
-    covmean, _ = linalg.sqrtm(sigma_r @ sigma_f, disp=False)
-    if np.iscomplexobj(covmean):
-        covmean = covmean.real
-    fid = diff @ diff + np.trace(sigma_r + sigma_f - 2 * covmean)
-    return float(fid)
+    real = real_features(classifier, dataloader, device, 2 * n_samples)
+    fake = np.concatenate([
+        pooled_features(classifier, generator(torch.randn(min(batch_size, n_samples - i), latent_dim, device=device)))
+        for i in range(0, n_samples, batch_size)
+    ])
+    half = len(real) // 2
+    return frechet_distance(real[:half], fake), frechet_distance(real[:half], real[half:])
 
 
 def train_classifier(dataloader, channels, img_size, num_classes, device, epochs=5):
