@@ -242,9 +242,9 @@ documented.
 License
 -------
 
-This repository does not include a license file by default. Add a LICENSE file
-if you intend to publish or redistribute the code. For internal research use,
-please follow your institution's policies regarding code sharing.
+The code written for this repository is under the MIT License, see [LICENSE](LICENSE).
+The notebook `pix2pix-gan-to-generate-maps-from-satellite-images.ipynb` and the datasets
+may come from other authors. They keep their own terms and are not covered by it.
 
 Contact
 -------
